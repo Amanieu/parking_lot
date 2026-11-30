@@ -28,7 +28,7 @@ libc = "0.2.191"
 redox_syscall = "0.9.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-link = "0.2.1"
+windows-link = "0.101"
 
 [features]
 nightly = []
