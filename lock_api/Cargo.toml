@@ -15,7 +15,6 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs", "--generate-link-to-definition"]
 
 [dependencies]
-scopeguard = { version = "1.2.0", default-features = false }
 owning_ref = { version = "0.4.1", optional = true }
 
 # Optional dependency for supporting serde.  Optional crates automatically

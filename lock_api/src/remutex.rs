@@ -1,6 +1,6 @@
 use crate::{
     GuardNoSend,
-    guard::{SharedGuardData, abort_on_panic},
+    guard::{OnDrop, SharedGuardData, abort_on_panic},
     mutex::{RawMutex, RawMutexFair, RawMutexTimed},
 };
 use core::{
@@ -197,14 +197,14 @@ impl<R: RawMutexFair, G: GetThreadId> RawReentrantMutex<R, G> {
             // mutex. Restore our token and metadata once ownership is restored,
             // including when the underlying bump unwinds.
             let state = unsafe { (*self.guard.get()).assume_init_read() };
-            let mut guard = scopeguard::guard(state, |state| {
+            let mut guard = OnDrop::new(state, |state| {
                 unsafe {
                     (*self.guard.get()).write(state);
                 }
                 self.owner.store(id, Ordering::Relaxed);
                 self.lock_count.set(1);
             });
-            unsafe { self.mutex.bump(&mut guard) };
+            unsafe { self.mutex.bump(guard.state_mut()) };
         }
     }
 }
