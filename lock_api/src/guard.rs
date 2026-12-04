@@ -1,5 +1,31 @@
 use core::ptr::NonNull;
 
+/// Runs a deferred lock operation on normal return and unwind.
+pub(crate) struct OnDrop<T, F: FnOnce(T)>(Option<(T, F)>);
+
+impl<T, F: FnOnce(T)> OnDrop<T, F> {
+    #[inline]
+    pub(crate) fn new(state: T, restore: F) -> Self {
+        Self(Some((state, restore)))
+    }
+
+    #[cfg(feature = "atomic_usize")]
+    #[inline]
+    pub(crate) fn state_mut(&mut self) -> &mut T {
+        // Only Drop takes the state.
+        &mut self.0.as_mut().unwrap().0
+    }
+}
+
+impl<T, F: FnOnce(T)> Drop for OnDrop<T, F> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some((state, restore)) = self.0.take() {
+            restore(state);
+        }
+    }
+}
+
 /// Runs `f`, aborting the process if it unwinds.
 ///
 /// This is used for raw lock operations whose panic behavior would otherwise
