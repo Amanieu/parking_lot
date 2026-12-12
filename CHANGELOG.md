@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## `parking_lot` - [0.13.1](https://github.com/Amanieu/parking_lot/compare/parking_lot-v0.13.0...parking_lot-v0.13.1) - 2026-12-12
+
+### Other
+- updated the following local packages: parking_lot_core
+
+## `parking_lot_core` - [0.10.1](https://github.com/Amanieu/parking_lot/compare/parking_lot_core-v0.10.0...parking_lot_core-v0.10.1) - 2026-12-12
+
+### Other
+- Update windows-link to 0.101
+
 ## 0.13.0 (`parking_lot`), 0.10.0 (`parking_lot_core`), 0.5.0 (`lock_api`) - 2026-10-21
 
 - Signficantly improved `Mutex` and `RwLock` performance under contention by
