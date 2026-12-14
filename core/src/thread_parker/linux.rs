@@ -81,8 +81,8 @@ struct Timespec64 {
 }
 
 // Prefer the time64 syscall when both variants are available. Kernel syscall
-// support is process-wide, so cache an ENOSYS result without increasing the
-// size of each ThreadParker.
+// support is process-wide, so cache an unsupported result without increasing
+// the size of each ThreadParker.
 static FUTEX_TIME64_SUPPORTED: AtomicBool = AtomicBool::new(true);
 
 #[inline]
@@ -96,7 +96,9 @@ fn futex_syscall(
         (Some(time32), Some(time64)) => {
             if FUTEX_TIME64_SUPPORTED.load(Ordering::Relaxed) {
                 match raw_futex_syscall(futex, time64, operation, timeout64) {
-                    Err(libc::ENOSYS) => {
+                    // Some older Synology kernels use syscall 422 for a vendor
+                    // call and return EPERM instead of ENOSYS for futex_time64.
+                    Err(libc::ENOSYS) | Err(libc::EPERM) => {
                         FUTEX_TIME64_SUPPORTED.store(false, Ordering::Relaxed);
                     }
                     result => return result,
