@@ -20,7 +20,7 @@ use core::mem::ManuallyDrop;
 use core::ptr;
 
 #[cfg(feature = "owning_ref")]
-use owning_ref::StableAddress;
+use stable_deref_trait::StableDeref as StableAddress;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
