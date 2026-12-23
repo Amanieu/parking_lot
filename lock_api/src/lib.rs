@@ -126,13 +126,9 @@ impl GuardNoSend {
 
 unsafe impl Sync for GuardNoSend {}
 
-// scopeguard's defer! defines its closure in Rust 2015, so it captures entire
-// variables instead of individual fields. Define it locally to use our
-// edition's precise captures, allowing cleanup to borrow one field while
-// another is used.
 macro_rules! defer {
     ($($t:tt)*) => {
-        let _guard = scopeguard::guard((), |()| { $($t)* });
+        let _guard = crate::guard::OnDrop::new((), |()| { $($t)* });
     };
 }
 
