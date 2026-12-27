@@ -1,6 +1,6 @@
 use core::{
     ptr::{self, NonNull},
-    sync::atomic::{AtomicBool, AtomicI32, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -115,6 +115,8 @@ fn futex_syscall(
 // Helper type for putting a thread to sleep until some other thread wakes it up
 pub struct ThreadParker {
     futex: AtomicI32,
+    // Only the waiting thread uses this hint.
+    spin_budget: AtomicU8,
 }
 
 impl super::ThreadParkerT for ThreadParker {
@@ -126,6 +128,7 @@ impl super::ThreadParkerT for ThreadParker {
     fn new() -> ThreadParker {
         ThreadParker {
             futex: AtomicI32::new(0),
+            spin_budget: AtomicU8::new(0),
         }
     }
 
@@ -141,6 +144,19 @@ impl super::ThreadParkerT for ThreadParker {
 
     #[inline]
     unsafe fn park(&self) {
+        // When wakes arrive just before FUTEX_WAIT, a short spin can avoid
+        // the syscall. Limit this to a few parks so that one early wake
+        // doesn't keep a producer and consumer spinning in lockstep.
+        let remaining = self.spin_budget.load(Ordering::Relaxed);
+        if remaining != 0 {
+            self.spin_budget.store(remaining - 1, Ordering::Relaxed);
+            for _ in 0..16 {
+                if self.futex.load(Ordering::Acquire) == 0 {
+                    return;
+                }
+                core::hint::spin_loop();
+            }
+        }
         while self.futex.load(Ordering::Acquire) != 0 {
             self.futex_wait(None);
         }
@@ -201,6 +217,11 @@ impl ThreadParker {
             ts32_ptr,
             ts64_ptr,
         );
+
+        // EAGAIN means the futex changed before the kernel could block us.
+        // Otherwise go straight to sleep on the next park.
+        let budget = if result == Err(libc::EAGAIN) { 4 } else { 0 };
+        self.spin_budget.store(budget, Ordering::Relaxed);
 
         match result {
             Ok(0) | Err(libc::EINTR) | Err(libc::EAGAIN) => {}
