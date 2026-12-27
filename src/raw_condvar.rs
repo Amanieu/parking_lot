@@ -1,6 +1,7 @@
 use crate::raw_mutex::{RawMutex, TOKEN_HANDOFF, TOKEN_NORMAL};
 use crate::{deadlock, util};
 use core::{
+    cell::Cell,
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
@@ -94,9 +95,13 @@ impl RawCondvar {
             // mutex were woken up and a new waiting thread switched to a
             // different mutex. In that case we can get away with doing
             // nothing.
-            if self.state.load(Ordering::Relaxed) != mutex {
+            let current_mutex = self.state.load(Ordering::Relaxed);
+            if current_mutex != mutex {
                 return RequeueOp::Abort;
             }
+
+            // The address may have been reused for a new mutex. Use the
+            // pointer loaded under the queue locks to preserve its provenance.
 
             // Unpark one thread if the mutex is unlocked, otherwise
             // requeue it onto the mutex. This is safe to do here
@@ -104,7 +109,7 @@ impl RawCondvar {
             // locking the queue. There is the possibility of a race if the
             // mutex gets locked after we check, but that doesn't matter in
             // this case.
-            if unsafe { (*mutex).mark_parked_if_locked() } {
+            if unsafe { (*current_mutex).mark_parked_if_locked() } {
                 RequeueOp::RequeueOne
             } else {
                 RequeueOp::UnparkOne
@@ -127,15 +132,22 @@ impl RawCondvar {
         // Unpark one thread and requeue the rest onto the mutex
         let from = ptr::from_ref(self).addr();
         let to = mutex.addr();
+        let current_mutex = Cell::new(mutex);
         let validate = || {
             // Make sure that our atomic state still points to the same
             // mutex. If not then it means that all threads on the current
             // mutex were woken up and a new waiting thread switched to a
             // different mutex. In that case we can get away with doing
             // nothing.
-            if self.state.load(Ordering::Relaxed) != mutex {
+            let state = self.state.load(Ordering::Relaxed);
+            if state != mutex {
                 return RequeueOp::Abort;
             }
+
+            // Keep the pointer loaded under the queue locks for the callback
+            // too: the earlier snapshot may have stale provenance even when
+            // its address matches, and we clear our state below.
+            current_mutex.set(state);
 
             // Clear our state since we are going to unpark or requeue all
             // threads.
@@ -147,7 +159,7 @@ impl RawCondvar {
             // locking the queue. There is the possibility of a race if the
             // mutex gets locked after we check, but that doesn't matter in
             // this case.
-            if unsafe { (*mutex).mark_parked_if_locked() } {
+            if unsafe { (*state).mark_parked_if_locked() } {
                 RequeueOp::RequeueAll
             } else {
                 RequeueOp::UnparkOneRequeueRest
@@ -157,7 +169,7 @@ impl RawCondvar {
             // If we requeued threads to the mutex, mark it as having
             // parked threads. The RequeueAll case is already handled above.
             if op == RequeueOp::UnparkOneRequeueRest && result.requeued_threads != 0 {
-                unsafe { (*mutex).mark_parked() };
+                unsafe { (*current_mutex.get()).mark_parked() };
             }
             TOKEN_NORMAL
         };
@@ -239,5 +251,83 @@ impl RawCondvar {
         }
 
         !(result.is_unparked() || requeued)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Condvar, Mutex};
+    use core::sync::atomic::Ordering;
+    use std::{sync::mpsc, thread};
+
+    // A notifier may be descheduled after its fast-path snapshot and resume
+    // after the condvar has switched to a new mutex at the same address.
+    fn notify_after_mutex_replacement(notify_all: bool) {
+        let cv = Condvar::new();
+        let mut mutex = Box::new(Mutex::new(()));
+        let snapshot = thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let mut guard = mutex.lock();
+                cv.wait(&mut guard);
+            });
+            let snapshot = loop {
+                let pointer = cv.raw().state.load(Ordering::Relaxed);
+                if !pointer.is_null() {
+                    break pointer;
+                }
+                thread::yield_now();
+            };
+            assert_eq!(cv.notify_all(), 1);
+            waiter.join().unwrap();
+            snapshot
+        });
+        assert!(cv.raw().state.load(Ordering::Relaxed).is_null());
+
+        // All old waits and borrows have ended. Safe exclusive replacement
+        // invalidates the snapshot's provenance without depending on allocator
+        // reuse. This is detected by Miri even though the address is unchanged.
+        *mutex = Mutex::new(());
+        thread::scope(|scope| {
+            let mut waiters = Vec::new();
+            for _ in 0..2 {
+                let (ready_tx, ready_rx) = mpsc::sync_channel(0);
+                let mutex = &*mutex;
+                let cv = &cv;
+                waiters.push(scope.spawn(move || {
+                    let mut guard = mutex.lock();
+                    ready_tx.send(()).unwrap();
+                    cv.wait(&mut guard);
+                }));
+                ready_rx.recv().unwrap();
+                // Acquiring the mutex proves this waiter has enqueued itself
+                // and released the mutex before the notification below.
+                drop(mutex.lock());
+            }
+            assert_eq!(
+                cv.raw().state.load(Ordering::Relaxed).addr(),
+                snapshot.addr()
+            );
+            if notify_all {
+                // Also covers the callback which marks a mutex as parked after
+                // requeuing the second waiter.
+                assert_eq!(cv.raw().notify_all_slow(snapshot), 2);
+            } else {
+                assert!(cv.raw().notify_one_slow(snapshot));
+                assert_eq!(cv.notify_all(), 1);
+            }
+            for waiter in waiters {
+                waiter.join().unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn notify_one_after_mutex_replacement() {
+        notify_after_mutex_replacement(false);
+    }
+
+    #[test]
+    fn notify_all_after_mutex_replacement() {
+        notify_after_mutex_replacement(true);
     }
 }
