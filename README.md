@@ -11,7 +11,7 @@ parking_lot
 [Documentation (type-safe lock API)](https://docs.rs/lock_api/)
 
 This library provides compact and efficient implementations of `Mutex`,
-`RwLock`, `RecursiveRwLock`, `Condvar` and `Once`, as well as a
+`FairMutex`, `RwLock`, `RecursiveRwLock`, `Condvar` and `Once`, as well as a
 `ReentrantMutex` type. It also exposes a low-level API for creating your own
 synchronization primitives.
 
@@ -52,9 +52,9 @@ Notable features of the primitives provided by this library include:
 14. `RwLock` and `RecursiveRwLock` support atomically upgrading an "upgradable"
     read lock into a write lock.
 15. Optional support for [serde](https://docs.serde.rs/serde/).  Enable via the
-    feature `serde`.  **NOTE!** this support is for `Mutex`, `ReentrantMutex`,
-    `RwLock`, and `RecursiveRwLock` only; `Condvar` and `Once` are not currently
-    supported.
+    feature `serde`.  **NOTE!** this support is for `Mutex`, `FairMutex`,
+    `ReentrantMutex`, `RwLock`, and `RecursiveRwLock` only; `Condvar` and `Once`
+    are not currently supported.
 16. Lock guards can be sent to other threads when the `send_guard` feature is
     enabled.
 
