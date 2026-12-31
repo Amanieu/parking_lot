@@ -56,6 +56,13 @@ cfg_select! {
         const SYS_FUTEX_TIME32: Option<libc::c_long> = None;
         const SYS_FUTEX_TIME64: Option<libc::c_long> = Some(422);
     }
+    // The seccomp filter of Android 10 and older kills a 32-bit process that calls
+    // futex_time64, so there is no ENOSYS to fall back on. Waits pass a relative
+    // timeout, for which 32-bit seconds are enough.
+    all(target_os = "android", target_pointer_width = "32") => {
+        const SYS_FUTEX_TIME32: Option<libc::c_long> = Some(libc::SYS_futex as libc::c_long);
+        const SYS_FUTEX_TIME64: Option<libc::c_long> = None;
+    }
     all(target_pointer_width = "32", not(target_arch = "x86_64")) => {
         const SYS_FUTEX_TIME32: Option<libc::c_long> = Some(libc::SYS_futex as libc::c_long);
         const SYS_FUTEX_TIME64: Option<libc::c_long> = Some(422);
